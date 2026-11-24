@@ -1,0 +1,22 @@
+{
+  "name": "agent-im-gateway-switch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "切换同一个飞书机器人的本机 Hermes 与 DeepSeek Harness 网关",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zippowxk/agent-im-gateway-switch.git"
+  },
+  "type": "module",
+  "bin": {
+    "agent-im-gateway-switch": "src/index.js"
+  },
+  "files": ["src/", ".env.example"],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  }
+}
