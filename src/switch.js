@@ -8,6 +8,7 @@ import { desktopGateway, hermesGateway } from './gateways.js';
 import { deepseekConfig, hermesConfig, preflightFiles, readOptional, updateFile } from './native-config.js';
 
 const name = 'agent-im-gateway-switch';
+const alias = 'imsw';
 const projectEnvPath = fileURLToPath(new URL('../.env', import.meta.url));
 const labels = { hermes: 'Hermes', deepseek: 'DeepSeek Harness' };
 const agents = Object.keys(labels);
@@ -20,6 +21,7 @@ export const help = `用法
   ${name} disable <Agent|all>            关闭指定接入，或两端都关闭
   ${name} switch <Agent> --dry-run       预览配置变更和重启动作
 
+也可用简称 ${alias} 执行任意子命令，例如 ${alias} switch hermes。
 Agent 可填 hermes 或 deepseek。用户配置位于 ~/.config/${name}/.env。`;
 
 function parseArguments(args) {
@@ -29,7 +31,7 @@ function parseArguments(args) {
   if (action === 'status' && args.length === 1) return { action };
   if (extra.length || !['enable', 'disable', 'switch'].includes(action)
     || !(agents.includes(agent) || (action === 'disable' && agent === 'all'))) {
-    throw new Error(`命令参数无效。请运行 ${name} --help。`);
+    throw new Error(`命令参数无效。请运行 ${alias} --help 或 ${name} --help。`);
   }
   const other = agents.find((name) => name !== agent);
   const requests = action === 'disable'

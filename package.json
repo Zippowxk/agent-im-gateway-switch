@@ -9,7 +9,8 @@
   },
   "type": "module",
   "bin": {
-    "agent-im-gateway-switch": "src/index.js"
+    "agent-im-gateway-switch": "src/index.js",
+    "imsw": "src/index.js"
   },
   "files": ["src/", ".env.example"],
   "engines": {

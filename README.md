@@ -1,6 +1,6 @@
 # agent-im-gateway-switch
 
-在 macOS 上把同一个飞书机器人的消息接收从 Hermes Agent 切到 DeepSeek Harness，或切回 Hermes。切换时先关闭另一端的飞书接入，再开启目标 Agent。命令退出后，飞书长连接由选中的 Agent 自己维持。
+在 macOS 上切换同一个飞书机器人的消息接收方，可选 Hermes Agent 或 DeepSeek Harness。工具先关闭另一端对该机器人的接入，再开启目标端。命令退出后，由目标 Agent 维持飞书长连接。
 
 ## 全局安装
 
@@ -9,9 +9,12 @@
 ```bash
 npm install -g git+https://github.com/Zippowxk/agent-im-gateway-switch.git
 agent-im-gateway-switch --help
+imsw --help
 ```
 
-安装后可在任意目录运行。升级时重跑安装命令，卸载时运行 `npm uninstall -g agent-im-gateway-switch`。如果终端找不到命令，确认 `$(npm prefix -g)/bin` 已加入 `PATH`。
+`imsw` 是 `agent-im-gateway-switch` 的简称。两条命令可在任意目录运行，共用子命令和配置。
+
+升级时重跑安装命令，卸载时运行 `npm uninstall -g agent-im-gateway-switch`。如果升级后终端仍找不到命令，确认 `$(npm prefix -g)/bin` 已加入 `PATH`。
 
 ## 首次配置
 
@@ -25,7 +28,7 @@ chmod 600 "$HOME/.config/agent-im-gateway-switch/.env"
 nano "$HOME/.config/agent-im-gateway-switch/.env"
 ```
 
-从原来的 `switch-feishu` 升级时，可以用原项目的 `.env` 代替模板。源码运行时会在用户配置不存在的情况下读取项目根目录的 `.env`，终端中已导出的同名变量优先。
+从原来的 `switch-feishu` 升级时，可以用原项目的 `.env` 代替模板。终端中已导出的同名变量优先。
 
 1. 在 `.env` 中填写 `FEISHU_APP_ID`，使用两端共用的飞书企业自建应用。如果 Hermes 尚未保存该应用的密钥，再填写 `FEISHU_APP_SECRET`。
 2. 用 `hermes gateway status` 检查 Hermes 网关。如果尚未注册为 macOS 服务，运行 `hermes gateway install`。可用 `hermes gateway setup` 检查飞书允许名单。
@@ -34,29 +37,39 @@ nano "$HOME/.config/agent-im-gateway-switch/.env"
 
 ## 切换与验证
 
+配置完成后，先查看状态。下例预览把消息切给 DeepSeek Harness 的动作。
+
 ```bash
-agent-im-gateway-switch status
-agent-im-gateway-switch switch hermes --dry-run
-agent-im-gateway-switch switch hermes
-agent-im-gateway-switch switch deepseek
+imsw status
+imsw switch deepseek --dry-run
 ```
 
-| 子命令 | 用途 |
+| 命令 | 用途 |
 | --- | --- |
-| `status` | 查看两端的飞书配置及网关或桌面进程状态 |
-| `switch hermes` / `switch deepseek` | 让指定 Agent 接收飞书消息 |
-| `enable hermes` / `enable deepseek` | 与 `switch` 相同，会关闭另一端 |
-| `disable hermes` / `disable deepseek` | 关闭指定 Agent 的飞书接入 |
-| `disable all` | 关闭两端的飞书接入 |
-| `--dry-run` | 加在 `switch`、`enable` 或 `disable` 命令末尾，预览配置和重启动作 |
+| `imsw status` | 查看两端的飞书配置和运行状态 |
+| `imsw switch hermes` | 让 Hermes 接收飞书消息 |
+| `imsw switch deepseek` | 让 DeepSeek Harness 接收飞书消息 |
+| `imsw enable hermes` 或 `imsw enable deepseek` | 等同于对应的 `switch`，也会关闭另一端 |
+| `imsw disable hermes` 或 `imsw disable deepseek` | 关闭指定 Agent 的飞书接入 |
+| `imsw disable all` | 关闭两端的飞书接入 |
 
-Hermes 使用 `~/.hermes/.env`，重启后 CLI 会等待新网关报告连接状态。DeepSeek Harness 会先正常退出桌面版，再从 `~/.dsh/integrations/dsh-feishu/config.json` 暂存或恢复对应的机器人配置。桌面版会按切换需要重新打开。如果出现退出确认，在桌面版窗口确认后命令会继续。 [DeepSeek Harness 的退出机制](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#closing-the-window-and-quitting)
+在 `switch`、`enable` 或 `disable` 命令末尾加 `--dry-run` 可预览配置变更和重启动作。
 
-切换后运行 `status`，再用飞书私聊机器人测试收发。DeepSeek 的状态以配置和桌面进程为准，消息收发需要通过飞书确认。切换失败时，CLI 会尝试恢复原有配置和运行状态。
+切换后运行 `imsw status`，再私聊飞书机器人，确认收到回复。Hermes 会报告飞书连接状态。DeepSeek 的状态显示飞书配置和桌面进程，实际收发以飞书回复为准。
+
+## 切换失败时
+
+- DeepSeek Harness 弹出退出确认时，在桌面版窗口确认退出。命令已经超时的，确认退出后再重试。 [DeepSeek Harness 的退出机制](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md#closing-the-window-and-quitting)
+- 提示未配置飞书应用或应用 ID 不匹配时，核对 `FEISHU_APP_ID`，并检查 dsh-im 是否设置为由插件直接收消息。
+- Hermes 未连接时，运行 `hermes gateway status`，再检查网关日志、飞书事件订阅和允许名单。
+
+切换中途失败时，CLI 会尝试恢复切换前的配置和运行状态。重试前先用 `imsw status` 查看两端状态。
 
 ## 可选配置
 
-默认使用当前用户的 `~/.hermes` 和 `~/.dsh`，以及 `/Applications/DeepSeek Harness.app`。自定义路径请填写绝对路径。
+Hermes 默认读取 `~/.hermes/.env`，重启后 CLI 会等待新网关报告飞书连接状态。切换 DeepSeek Harness 的接入时，CLI 会按需退出桌面版，暂存或恢复 `~/.dsh/integrations/dsh-feishu/config.json` 中对应的机器人配置，再按需打开桌面版。
+
+DeepSeek Harness 桌面版的默认路径为 `/Applications/DeepSeek Harness.app`。使用自定义路径时，请在工具的 `.env` 中填写绝对路径。
 
 | 变量 | 用途 |
 | --- | --- |
@@ -70,8 +83,9 @@ Hermes 使用 `~/.hermes/.env`，重启后 CLI 会等待新网关报告连接状
 ```bash
 git clone https://github.com/Zippowxk/agent-im-gateway-switch.git
 cd agent-im-gateway-switch
-npm start -- status
-npm test
+./imsw --help
 ```
 
-也可在仓库根目录执行 `npm install -g .`，将当前源码版本安装为全局命令。
+运行 `./imsw` 时优先读取 `~/.config/agent-im-gateway-switch/.env`。这份配置不存在时，CLI 会读取项目根目录的 `.env`，可复制仓库内的 `.env.example` 并按上文填写。配置完成后，用 `./imsw status` 查询状态，其他子命令用法相同。
+
+在仓库根目录运行 `npm test` 执行测试，运行 `npm install -g .` 可将当前源码版本安装为全局命令。
