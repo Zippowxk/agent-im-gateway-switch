@@ -18,7 +18,17 @@ imsw --help
 
 ## 首次配置
 
-配置文件位于 `~/.config/agent-im-gateway-switch/.env`。首次安装后复制模板并编辑。
+如果已在 Hermes 或 DeepSeek Harness 配置飞书，安装后可直接运行 `imsw status`。工具会自动识别已有的飞书 App ID，也能识别此前由工具暂停的机器人。
+
+两端都有配置时，工具会匹配共同的应用。只有一端配置了唯一应用时，工具会直接使用。两端配置不同，或检测到多个应用且无法匹配时，请手动指定 `FEISHU_APP_ID`。
+
+1. 用 `hermes gateway status` 检查 Hermes 网关。如果尚未注册为 macOS 服务，运行 `hermes gateway install`。可用 `hermes gateway setup` 检查飞书允许名单。
+2. 在 DeepSeek Harness 桌面版的 dsh-im 设置中添加与 Hermes 相同的飞书企业自建应用，并配置为由插件直接接收消息。CLI 使用插件的第 2 版飞书机器人配置。 [dsh-im 插件](https://github.com/xmanrui/dsh-im)
+3. 在飞书开放平台为该应用启用长连接事件订阅，添加并发布 `im.message.receive_v1` 事件。若旧版转发程序仍在终端运行，先按 `Ctrl+C` 退出。
+
+## 手动指定应用
+
+需要指定 `FEISHU_APP_ID` 或自定义配置路径时，复制模板到 `~/.config/agent-im-gateway-switch/.env` 后编辑。如果 Hermes 尚未保存所选应用的密钥，也可在这里填写 `FEISHU_APP_SECRET`。
 
 ```bash
 mkdir -p "$HOME/.config/agent-im-gateway-switch"
@@ -30,10 +40,7 @@ nano "$HOME/.config/agent-im-gateway-switch/.env"
 
 从原来的 `switch-feishu` 升级时，可以用原项目的 `.env` 代替模板。终端中已导出的同名变量优先。
 
-1. 在 `.env` 中填写 `FEISHU_APP_ID`，使用两端共用的飞书企业自建应用。如果 Hermes 尚未保存该应用的密钥，再填写 `FEISHU_APP_SECRET`。
-2. 用 `hermes gateway status` 检查 Hermes 网关。如果尚未注册为 macOS 服务，运行 `hermes gateway install`。可用 `hermes gateway setup` 检查飞书允许名单。
-3. 在 DeepSeek Harness 桌面版的 dsh-im 设置中添加同一个飞书应用，并配置为由插件直接接收消息。CLI 使用插件的第 2 版飞书机器人配置。 [dsh-im 插件](https://github.com/xmanrui/dsh-im)
-4. 在飞书开放平台为该应用启用长连接事件订阅，添加并发布 `im.message.receive_v1` 事件。若旧版转发程序仍在终端运行，先按 `Ctrl+C` 退出。
+也可仅为单条命令指定应用，例如 `FEISHU_APP_ID=cli_your_app_id imsw status`。请将示例值换成实际的飞书 App ID。
 
 ## 切换与验证
 
@@ -86,6 +93,6 @@ cd agent-im-gateway-switch
 ./imsw --help
 ```
 
-运行 `./imsw` 时优先读取 `~/.config/agent-im-gateway-switch/.env`。这份配置不存在时，CLI 会读取项目根目录的 `.env`，可复制仓库内的 `.env.example` 并按上文填写。配置完成后，用 `./imsw status` 查询状态，其他子命令用法相同。
+运行 `./imsw` 时优先读取 `~/.config/agent-im-gateway-switch/.env`。这份配置不存在时，CLI 会读取项目根目录的 `.env`。需要手动配置时，可复制仓库内的 `.env.example` 并按上文填写。用 `./imsw status` 查询状态，其他子命令用法相同。
 
 在仓库根目录运行 `npm test` 执行测试，运行 `npm install -g .` 可将当前源码版本安装为全局命令。

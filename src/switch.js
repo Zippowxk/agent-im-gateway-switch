@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import { mkdir, open, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { desktopGateway, hermesGateway } from './gateways.js';
-import { deepseekConfig, hermesConfig, preflightFiles, readOptional, updateFile } from './native-config.js';
+import {
+  deepseekAppIds, deepseekConfig, deepseekPausedPath, hermesAppId, hermesConfig,
+  isFeishuAppId, preflightFiles, readOptional, updateFile,
+} from './native-config.js';
 
 const name = 'agent-im-gateway-switch';
 const alias = 'imsw';
@@ -22,7 +25,8 @@ export const help = `用法
   ${name} switch <Agent> --dry-run       预览配置变更和重启动作
 
 也可用简称 ${alias} 执行任意子命令，例如 ${alias} switch hermes。
-Agent 可填 hermes 或 deepseek。用户配置位于 ~/.config/${name}/.env。`;
+Agent 可填 hermes 或 deepseek。飞书应用 ID 默认从两端的配置自动识别。
+可在 ~/.config/${name}/.env 中通过 FEISHU_APP_ID 指定应用。`;
 
 function parseArguments(args) {
   if (args.length === 0 || (args.length === 1 && ['help', '-h', '--help'].includes(args[0]))) return { action: 'help' };
@@ -49,30 +53,49 @@ function hermesLaunchAgent(home, hermesHome, label) {
   return join(home, 'Library', 'LaunchAgents', `${label ?? `ai.hermes.gateway${suffix}`}.plist`);
 }
 
+function detectAppId(hermesId, deepseekIds, configPath) {
+  if (hermesId && (!deepseekIds.size || deepseekIds.has(hermesId))) return hermesId;
+  if (!hermesId && deepseekIds.size === 1) return deepseekIds.values().next().value;
+  const specify = `请在 ${configPath} 中指定 FEISHU_APP_ID。`;
+  if (hermesId) throw new Error(`Hermes 和 DeepSeek Harness 配置了不同的飞书应用。${specify}`);
+  if (deepseekIds.size) throw new Error(`DeepSeek Harness 配置了多个飞书应用。${specify}`);
+  throw new Error(`未识别到飞书应用。请先在 Hermes 或 DeepSeek Harness 中配置飞书，或在 ${configPath} 中指定 FEISHU_APP_ID。`);
+}
+
 async function localAgents(home, configDirectory) {
   const configPath = join(configDirectory, '.env');
   const configText = await readOptional(configPath) ?? await readOptional(projectEnvPath);
   const env = { ...parseEnv(configText ?? ''), ...process.env };
-  const appId = env.FEISHU_APP_ID?.trim();
-  if (!/^cli_[a-zA-Z0-9_-]+$/.test(appId ?? '')) throw new Error(`请在 ${configPath} 中填写有效的 FEISHU_APP_ID。`);
+  let appId = env.FEISHU_APP_ID?.trim();
+  if (appId && !isFeishuAppId(appId)) {
+    throw new Error(`FEISHU_APP_ID 格式无效。请检查终端环境变量和 ${configPath}，或清空该值以自动识别。`);
+  }
   const hermesHome = resolve(env.HERMES_HOME || join(home, '.hermes'));
   const deepseekHome = resolve(env.DSH_HOME || join(home, '.dsh'));
   const hermesPath = join(hermesHome, '.env');
   const deepseekPath = join(deepseekHome, 'integrations', 'dsh-feishu', 'config.json');
-  // Keep the original filename so upgrades can restore previously paused bots.
-  const pausedPath = join(dirname(deepseekPath), `switch-feishu-${appId}.paused.json`);
+  let hermesText;
+  let deepseekText;
+  if (!appId) {
+    [hermesText, deepseekText] = await Promise.all([readOptional(hermesPath), readOptional(deepseekPath)]);
+    appId = detectAppId(hermesAppId(hermesPath, hermesText), await deepseekAppIds(deepseekPath, deepseekText), configPath);
+  }
+  const pausedPath = deepseekPausedPath(deepseekPath, appId);
   const hermes = hermesGateway({ hermesHome, command: env.HERMES_COMMAND || 'hermes',
     launchAgent: hermesLaunchAgent(home, hermesHome, env.HERMES_LAUNCHD_LABEL), env: process.env });
   const deepseek = desktopGateway({ bundleId: env.DSH_BUNDLE_ID, appPath: env.DSH_APP_PATH,
     dshHome: env.DSH_HOME ? deepseekHome : undefined });
   return {
     async hermes() {
-      const [text, runtime] = await Promise.all([readOptional(hermesPath), hermes.status()]);
+      const [text, runtime] = await Promise.all([
+        hermesText === undefined ? readOptional(hermesPath) : hermesText, hermes.status(),
+      ]);
       return { ...hermesConfig(hermesPath, text, appId, env.FEISHU_APP_SECRET?.trim()), runtime, gateway: hermes };
     },
     async deepseek() {
       const [text, paused, runtime] = await Promise.all([
-        readOptional(deepseekPath), readOptional(pausedPath), deepseek.status(),
+        deepseekText === undefined ? readOptional(deepseekPath) : deepseekText,
+        readOptional(pausedPath), deepseek.status(),
       ]);
       return { ...deepseekConfig(deepseekPath, text, pausedPath, paused, appId), runtime, gateway: deepseek };
     },
@@ -193,14 +216,15 @@ export async function main(args) {
   if (process.platform !== 'darwin') throw new Error('当前版本支持 macOS 上的 Hermes 网关和 DeepSeek Harness 桌面版。');
   const home = homedir();
   const configDirectory = join(home, '.config', name);
-  const local = await localAgents(home, configDirectory);
   if (action === 'status') {
+    const local = await localAgents(home, configDirectory);
     const specs = await Promise.all(agents.map((agent) => local[agent]()));
     agents.forEach((agent, index) => showStatus(agent, specs[index]));
     return;
   }
 
   async function perform(checkInterrupted) {
+    const local = await localAgents(home, configDirectory);
     const specs = await Promise.all(requests.map(([agent]) => local[agent]()));
     const plan = buildPlan(requests, specs);
     if (!plan.length) { console.log('飞书接入已是目标状态。'); return; }

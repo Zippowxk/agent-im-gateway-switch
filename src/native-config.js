@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, readdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
 
@@ -8,6 +8,13 @@ import { parseEnv } from 'node:util';
 const begin = '# switch-feishu begin';
 const end = '# switch-feishu end';
 const managedBlock = /^# switch-feishu begin\r?\n(?:# FEISHU_APP_ID=[\w-]+\r?\n# FEISHU_APP_SECRET=[\w-]+\r?\n)?FEISHU_APP_ID=[\w-]*\r?\nFEISHU_APP_SECRET=[\w-]*\r?\n# switch-feishu end(?:\r?\n|$)/gm;
+// Keep the original filename so upgrades can restore previously paused bots.
+const pausedPrefix = 'switch-feishu-';
+const pausedSuffix = '.paused.json';
+
+export function isFeishuAppId(value) {
+  return /^cli_[a-zA-Z0-9_-]+$/.test(value ?? '');
+}
 
 export async function readOptional(path) {
   try {
@@ -30,7 +37,7 @@ function change(path, before, after) {
   return { path, before, after };
 }
 
-export function hermesConfig(path, before, appId, configSecret) {
+function parseHermesConfig(path, before) {
   const source = before ?? '';
   const blocks = [...source.matchAll(managedBlock)];
   const base = source.replace(managedBlock, '');
@@ -39,9 +46,19 @@ export function hermesConfig(path, before, appId, configSecret) {
   }
   const current = parseEnv(source);
   const installed = parseEnv(base);
-  const commented = parseEnv(base.replace(/^[ \t]*#[ \t]*(?=(?:export[ \t]+)?FEISHU_APP_(?:ID|SECRET)[ \t]*=)/gm, ''));
   const saved = parseEnv((blocks[0]?.[0] ?? '').split(/\r?\n/)
     .filter((line) => line.startsWith('# FEISHU_APP_')).map((line) => line.slice(2)).join('\n'));
+  return { base, blocks, current, installed, saved };
+}
+
+export function hermesAppId(path, before) {
+  const { current, installed, saved } = parseHermesConfig(path, before);
+  const appId = current.FEISHU_APP_ID || saved.FEISHU_APP_ID || installed.FEISHU_APP_ID;
+  return isFeishuAppId(appId) ? appId : undefined;
+}
+
+export function hermesConfig(path, before, appId, configSecret) {
+  const { base, blocks, current, installed, saved } = parseHermesConfig(path, before);
   const enabled = current.FEISHU_APP_ID === appId && Boolean(current.FEISHU_APP_SECRET?.trim());
   const otherApp = Boolean(current.FEISHU_APP_ID && current.FEISHU_APP_ID !== appId);
 
@@ -54,6 +71,7 @@ export function hermesConfig(path, before, appId, configSecret) {
       let id = '';
       let secret = '';
       if (next) {
+        const commented = parseEnv(base.replace(/^[ \t]*#[ \t]*(?=(?:export[ \t]+)?FEISHU_APP_(?:ID|SECRET)[ \t]*=)/gm, ''));
         id = appId;
         secret = (installed.FEISHU_APP_ID === appId && installed.FEISHU_APP_SECRET?.trim())
           || (saved.FEISHU_APP_ID === appId && saved.FEISHU_APP_SECRET)
@@ -76,14 +94,37 @@ export function hermesConfig(path, before, appId, configSecret) {
   };
 }
 
-export function deepseekConfig(path, before, pausedPath, pausedText, appId) {
+function validBot(bot) {
+  return bot && typeof bot.appId === 'string' && typeof bot.id === 'string' && typeof bot.secretRef === 'string';
+}
+
+function parseDeepseekConfig(path, before) {
   const config = before === null ? { version: 2, bots: [] } : parseJson(before, path);
-  const validBot = (bot) => bot && typeof bot.appId === 'string' && typeof bot.id === 'string'
-    && typeof bot.secretRef === 'string';
   if (config?.version !== 2 || !Array.isArray(config.bots) || !config.bots.every(validBot)
     || new Set(config.bots.map((bot) => bot.appId)).size !== config.bots.length) {
     throw new Error(`当前 CLI 需要 dsh-im 的第 2 版飞书机器人配置（${path}）。`);
   }
+  return config;
+}
+
+export function deepseekPausedPath(path, appId) {
+  return join(dirname(path), `${pausedPrefix}${appId}${pausedSuffix}`);
+}
+
+export async function deepseekAppIds(path, before) {
+  const { bots } = parseDeepseekConfig(path, before);
+  const entries = await readdir(dirname(path), { withFileTypes: true }).catch((error) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const pausedIds = entries
+    .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && entry.name.startsWith(pausedPrefix) && entry.name.endsWith(pausedSuffix))
+    .map((entry) => entry.name.slice(pausedPrefix.length, -pausedSuffix.length));
+  return new Set([...bots.map((bot) => bot.appId), ...pausedIds].filter(isFeishuAppId));
+}
+
+export function deepseekConfig(path, before, pausedPath, pausedText, appId) {
+  const config = parseDeepseekConfig(path, before);
   const bot = config.bots.find((entry) => entry.appId === appId);
   const paused = pausedText === null ? null : parseJson(pausedText, pausedPath);
   if (pausedText !== null && (!validBot(paused) || paused.appId !== appId)) {

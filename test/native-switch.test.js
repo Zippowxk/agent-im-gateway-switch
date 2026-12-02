@@ -131,3 +131,62 @@ test('CLI uses the user configuration and lock from another working directory', 
   assert.match(blocked.stderr, /已有切换命令在运行/);
   assert.equal(await readOptional(lock), '123\n');
 });
+
+test('CLI detects the shared app without its own Feishu configuration', {
+  skip: process.platform !== 'darwin',
+}, async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'agent-im-gateway-switch-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const hermesHome = join(home, '.hermes');
+  const deepseekHome = join(home, '.dsh');
+  const integrations = join(deepseekHome, 'integrations', 'dsh-feishu');
+  const hermesPath = join(hermesHome, '.env');
+  const deepseekPath = join(integrations, 'config.json');
+  const pausedPath = join(integrations, `switch-feishu-${appId}.paused.json`);
+  const hermesEnv = `FEISHU_APP_ID=${appId}\nFEISHU_APP_SECRET=${secret}\n`;
+  const cli = fileURLToPath(new URL('../src/index.js', import.meta.url));
+  const run = (args, explicitAppId = '') => {
+    const result = spawnSync(process.execPath, [cli, ...args], {
+      cwd: home, encoding: 'utf8', timeout: 5000,
+      env: { HOME: home, HERMES_HOME: hermesHome, DSH_HOME: deepseekHome,
+        DSH_BUNDLE_ID: 'example.test.imsw', FEISHU_APP_ID: explicitAppId, FEISHU_APP_SECRET: '' },
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+
+  assert.match(run(['status']).stderr, /未识别到飞书应用/);
+  await mkdir(hermesHome);
+  await writeFile(hermesPath, hermesEnv);
+  const hermesOnly = run(['disable', 'hermes', '--dry-run']);
+  assert.equal(hermesOnly.status, 0, hermesOnly.stderr);
+  assert.match(hermesOnly.stdout, /Hermes 关闭飞书接入/);
+
+  await mkdir(integrations, { recursive: true });
+  await writeFile(deepseekPath, JSON.stringify({ version: 2, bots: [otherBot] }));
+  assert.match(run(['status']).stderr, /配置了不同的飞书应用/);
+  const override = run(['disable', 'deepseek', '--dry-run'], otherBot.appId);
+  assert.equal(override.status, 0, override.stderr);
+  assert.match(override.stdout, /DeepSeek Harness 关闭飞书接入/);
+
+  await writeFile(pausedPath, JSON.stringify(sharedBot));
+  const toDeepseek = run(['switch', 'deepseek', '--dry-run']);
+  assert.equal(toDeepseek.status, 0, toDeepseek.stderr);
+  assert.match(toDeepseek.stdout, /DeepSeek Harness 开启飞书接入/);
+
+  await rm(pausedPath);
+  await writeFile(deepseekPath, originalJson);
+  const [disabled] = hermesConfig(hermesPath, hermesEnv, appId).plan(false);
+  await writeFile(hermesPath, disabled.after);
+  const toHermes = run(['switch', 'hermes', '--dry-run']);
+  assert.equal(toHermes.status, 0, toHermes.stderr);
+  assert.match(toHermes.stdout, /Hermes 开启飞书接入/);
+
+  await rm(hermesPath);
+  assert.match(run(['status']).stderr, /配置了多个飞书应用/);
+  await writeFile(deepseekPath, JSON.stringify({ version: 2, bots: [sharedBot] }));
+  const deepseekOnly = run(['disable', 'deepseek', '--dry-run']);
+  assert.equal(deepseekOnly.status, 0, deepseekOnly.stderr);
+  assert.match(deepseekOnly.stdout, /DeepSeek Harness 关闭飞书接入/);
+  assert.equal(await readOptional(join(home, '.config', 'agent-im-gateway-switch', '.env')), null);
+});
